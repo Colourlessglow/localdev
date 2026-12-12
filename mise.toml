@@ -1,0 +1,11 @@
+[tools]
+rust = "stable"
+
+[tasks.build]
+run = "cargo build --workspace"
+
+[tasks.test]
+run = "cargo test --workspace"
+
+[tasks.check]
+run = "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings"

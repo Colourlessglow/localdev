@@ -1,0 +1,7 @@
+[workspace]
+members = ["packages/localdev"]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+strip = true
