@@ -20,11 +20,24 @@ for size in 16 32 128 256 512; do
     sips -z "$retina" "$retina" "$artwork" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/Localdev.icns"
+version=$(awk '
+    /^\[package\]/ { in_pkg = 1; next }
+    /^\[/ { in_pkg = 0 }
+    in_pkg && /^version[[:space:]]*=/ {
+        sub(/^[^"]*"/, "")
+        sub(/".*/, "")
+        print
+        exit
+    }
+' packages/localdev/Cargo.toml)
+test -n "$version" || { echo 'Failed to read version from packages/localdev/Cargo.toml' >&2; exit 1; }
+build_version=${BUNDLE_VERSION:-$(git rev-list --count HEAD 2>/dev/null || printf '%s' "$version")}
+sign_identity=${CODESIGN_IDENTITY:--}
 # Replace the executable without truncating a running proxy's mapped binary.
 binary="$app/Contents/MacOS/Localdev"
 cp "target/$profile/localdev" "$binary.new"
 mv -f "$binary.new" "$binary"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -33,8 +46,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.localdev.desktop</string>
 <key>CFBundleExecutable</key><string>Localdev</string>
 <key>CFBundleIconFile</key><string>Localdev.icns</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$build_version</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -42,10 +55,15 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <string>Localdev 会连接你指定的局域网 IP 和端口，用于测试连接、按需读取网页标题与图标，并将本机的 HTTPS 请求转发到开发服务。</string>
 </dict></plist>
 PLIST
+plutil -lint -s "$app/Contents/Info.plist"
 plutil -extract NSLocalNetworkUsageDescription raw -expect string -o - "$app/Contents/Info.plist" | grep -q '[^[:space:]]'
 icon=$(plutil -extract CFBundleIconFile raw -expect string -o - "$app/Contents/Info.plist")
 test -s "$app/Contents/Resources/$icon"
-codesign --force --sign - "$app"
+if [ "$sign_identity" = "-" ]; then
+    codesign --force --sign - "$app"
+else
+    codesign --force --options runtime --timestamp --sign "$sign_identity" "$app"
+fi
 codesign --verify --strict "$app"
 # Rebuilding Contents in place leaves the .app directory's modification date unchanged.
 touch "$app"

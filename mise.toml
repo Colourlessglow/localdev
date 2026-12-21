@@ -1,11 +1,26 @@
 [tools]
 rust = "stable"
 
+[tasks.dev]
+description = "Run Localdev in development mode"
+run = "cargo run --locked"
+
 [tasks.build]
-run = "cargo build --workspace"
+description = "Build workspace binaries"
+run = "cargo build --workspace --locked"
 
 [tasks.test]
-run = "cargo test --workspace"
+description = "Run workspace tests"
+run = "cargo test --workspace --locked"
 
 [tasks.check]
-run = "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings"
+description = "Check formatting, clippy lints, and shell scripts"
+run = "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && sh -n scripts/package-macos.sh"
+
+[tasks.package]
+description = "Build macOS Localdev.app bundle (default: release; accepts debug|release|dmg)"
+file = "scripts/package-macos.sh"
+
+[tasks."package:dmg"]
+description = "Build macOS Localdev DMG installer"
+run = "./scripts/package-macos.sh dmg"
