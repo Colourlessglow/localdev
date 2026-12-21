@@ -3,6 +3,7 @@ mod domain;
 mod editor;
 mod preferences;
 mod sidebar;
+mod tray;
 mod websites;
 
 use crate::{
@@ -625,18 +626,7 @@ pub fn App() -> impl IntoElement {
     desktop::set_application_menu(application_menu(settings));
     #[cfg(target_os = "macos")]
     desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
-    desktop::set_tray(
-        desktop::tray()
-            // NSH marks SVGs as template images for AppKit's menu bar tint.
-            .icon(ImageSrc::svg_markup(STATUS_ICON))
-            .tooltip("Localdev")
-            .menu([
-                desktop::MenuItem::new("打开 Localdev").on_select(show),
-                desktop::MenuItem::new("设置…").on_select(settings),
-                desktop::MenuItem::new("退出").on_select(desktop::quit),
-            ])
-            .on_click(move |_| show()),
-    );
+    tray::install(u, show, settings);
     let mut options = WindowAttributes::default();
     #[cfg(target_os = "macos")]
     {

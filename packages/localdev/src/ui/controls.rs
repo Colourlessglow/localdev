@@ -39,6 +39,7 @@ pub(super) const ALERT: &str = "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0zM12 7v6
 pub(super) const ARROW: &str = "M3 12h17M14 6l6 6-6 6";
 pub(super) const LOCK: &str =
     "M7 10V7a5 5 0 1 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2zM12 15v2";
+pub(super) const WINDOW: &str = "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2zM9 4v16";
 
 pub(super) fn icon(path: &'static str, side: f32, tint: AdaptiveColor) -> View {
     let svg = format!(
