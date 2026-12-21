@@ -20,6 +20,8 @@ for size in 16 32 128 256 512; do
     sips -z "$retina" "$retina" "$artwork" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/Localdev.icns"
+cp LICENSE "$app/Contents/Resources/LICENSE"
+cp NOTICE "$app/Contents/Resources/NOTICE"
 version=$(awk '
     /^\[package\]/ { in_pkg = 1; next }
     /^\[/ { in_pkg = 0 }
@@ -59,6 +61,8 @@ plutil -lint -s "$app/Contents/Info.plist"
 plutil -extract NSLocalNetworkUsageDescription raw -expect string -o - "$app/Contents/Info.plist" | grep -q '[^[:space:]]'
 icon=$(plutil -extract CFBundleIconFile raw -expect string -o - "$app/Contents/Info.plist")
 test -s "$app/Contents/Resources/$icon"
+test -s "$app/Contents/Resources/LICENSE"
+test -s "$app/Contents/Resources/NOTICE"
 if [ "$sign_identity" = "-" ]; then
     codesign --force --sign - "$app"
 else

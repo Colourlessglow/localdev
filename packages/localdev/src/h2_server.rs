@@ -1,3 +1,7 @@
+// Copyright 2026 Colourlessglow
+// Portions derived from Vercel Labs Portless 0.19.0 (Copyright 2025 Vercel Inc.),
+// licensed under the Apache License, Version 2.0; modified for Localdev.
+
 //! HTTP/2 transport with independently cancellable response streams.
 //!
 //! Owning `SendStream` lets a stalled stream send RST_STREAM even while its

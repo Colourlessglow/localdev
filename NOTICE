@@ -1,0 +1,12 @@
+Localdev
+Copyright 2026 Colourlessglow
+
+This product includes software derived from Vercel Labs Portless 0.19.0
+(https://github.com/vercel-labs/portless/tree/c67c4220f8e0442144f8f52470b79ed675e16d31),
+Copyright 2025 Vercel Inc., licensed under the Apache License, Version 2.0.
+
+Modifications:
+- Rewritten in Rust and adapted into a native desktop HTTPS reverse proxy.
+- Retained and adapted the HTTP/2 server transport, and modified proxy
+  forwarding, per-IP/port upstream connection pooling, and per-domain-suffix
+  certificate issuance and trust management.

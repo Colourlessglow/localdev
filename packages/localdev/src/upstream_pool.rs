@@ -1,3 +1,7 @@
+// Copyright 2026 Colourlessglow
+// Portions derived from Vercel Labs Portless 0.19.0 (Copyright 2025 Vercel Inc.),
+// licensed under the Apache License, Version 2.0; modified for Localdev.
+
 //! Bounded per-backend admission and reusable HTTP/1 upstream connections.
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;

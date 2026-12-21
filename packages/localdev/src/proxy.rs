@@ -1,3 +1,7 @@
+// Copyright 2026 Colourlessglow
+// Portions derived from Vercel Labs Portless 0.19.0 (Copyright 2025 Vercel Inc.),
+// licensed under the Apache License, Version 2.0; modified for Localdev.
+
 //! Streaming HTTP/1 and HTTP/2 reverse proxy with WebSocket bridging.
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};

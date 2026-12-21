@@ -72,4 +72,4 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 ## 许可与来源
 
-Localdev 使用 [Apache License 2.0](LICENSE)。部分代理和证书逻辑源自本项目对 Vercel Labs [Portless 0.19.0](https://github.com/vercel-labs/portless/tree/c67c4220f8e0442144f8f52470b79ed675e16d31) 的 Rust 改写。Localdev 沿用了其中的 HTTP/2 实现，调整了转发、连接池和证书签发逻辑，以支持按 IP 和端口连接后端、按域名后缀管理证书。
+Localdev 使用 [Apache License 2.0](LICENSE)，版权与归属说明见 [NOTICE](NOTICE)。部分代理和证书逻辑源自本项目对 Vercel Labs [Portless 0.19.0](https://github.com/vercel-labs/portless/tree/c67c4220f8e0442144f8f52470b79ed675e16d31) 的 Rust 改写。Localdev 沿用了其中的 HTTP/2 实现，调整了转发、连接池和证书签发逻辑，以支持按 IP 和端口连接后端、按域名后缀管理证书。
