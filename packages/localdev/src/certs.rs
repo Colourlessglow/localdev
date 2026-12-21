@@ -4,7 +4,8 @@ use crate::config::{Config, Route, under, write};
 use anyhow::{Context, Result, ensure};
 use rcgen::{
     BasicConstraints, Certificate, CertificateParams, DistinguishedName, DnType,
-    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, KeyPair, KeyUsagePurpose, NameConstraints,
+    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
+    NameConstraints,
 };
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,13 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use x509_parser::extensions::GeneralName;
+
+// Loopback-only TLS uses ring to avoid aws-lc-sys native build tooling.
+#[allow(deprecated)]
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
 
 pub fn ca_path(dir: &Path, scope: &str) -> PathBuf {
     dir.join(format!(
@@ -21,22 +29,33 @@ pub fn ca_path(dir: &Path, scope: &str) -> PathBuf {
     ))
 }
 
-fn ca_params(path: &Path) -> Result<CertificateParams> {
-    let der = CertificateDer::from(fs::read(path)?);
-    Ok(CertificateParams::from_ca_cert_der(&der)?)
+fn permitted_dns(path: &Path) -> Result<Vec<String>> {
+    let bytes = fs::read(path)?;
+    let (_, cert) = x509_parser::parse_x509_certificate(&bytes)
+        .map_err(|e| anyhow::anyhow!("无法解析根证书: {e}"))?;
+    let Some(ext) = cert.name_constraints()? else {
+        return Ok(Vec::new());
+    };
+    Ok(ext
+        .value
+        .permitted_subtrees
+        .iter()
+        .flatten()
+        .filter_map(|tree| match &tree.base {
+            GeneralName::DNSName(name) => Some((*name).to_owned()),
+            _ => None,
+        })
+        .collect())
 }
 
 pub fn legacy_test_ca(dir: &Path) -> bool {
-    let Some(constraints) = ca_params(&ca_path(dir, "localhost"))
-        .ok()
-        .and_then(|params| params.name_constraints)
-    else {
+    let Ok(permitted) = permitted_dns(&ca_path(dir, "localhost")) else {
         return false;
     };
     ["localhost", "test"].iter().all(|scope| {
-        constraints.permitted_subtrees.iter().any(|tree| {
-            matches!(tree, GeneralSubtree::DnsName(name) if name.eq_ignore_ascii_case(scope))
-        })
+        permitted
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(scope))
     })
 }
 
@@ -55,26 +74,14 @@ pub fn scopes(dir: &Path) -> impl Iterator<Item = String> + '_ {
             {
                 return None;
             }
-            ca_params(&path)
+            permitted_dns(&path)
                 .ok()?
-                .name_constraints?
-                .permitted_subtrees
                 .into_iter()
-                .find_map(|tree| match tree {
-                    GeneralSubtree::DnsName(scope) if ca_path(dir, &scope) == path => Some(scope),
-                    _ => None,
-                })
+                .find(|scope| ca_path(dir, scope) == path)
         })
 }
-fn authority(dir: &Path, scope: &str) -> Result<(Certificate, KeyPair)> {
-    let ca = ca_path(dir, scope);
-    let key = ca.with_extension("key");
-    if ca.try_exists()? || key.try_exists()? {
-        let params = ca_params(&ca)?;
-        let pair = KeyPair::from_pem(&fs::read_to_string(&key)?)?;
-        return Ok((params.self_signed(&pair)?, pair));
-    }
-    let keypair = KeyPair::generate()?;
+
+fn ca_params(scope: &str) -> CertificateParams {
     let mut params = CertificateParams::default();
     params.distinguished_name = DistinguishedName::new();
     let label = format!(
@@ -93,19 +100,28 @@ fn authority(dir: &Path, scope: &str) -> Result<(Certificate, KeyPair)> {
             GeneralSubtree::IpAddress(rcgen::CidrSubnet::V6([0; 16], [0; 16])),
         ],
     });
+    params
+}
+
+fn authority(dir: &Path, scope: &str) -> Result<Issuer<'static, KeyPair>> {
+    let ca = ca_path(dir, scope);
+    let key = ca.with_extension("key");
+    if ca.try_exists()? || key.try_exists()? {
+        let der = CertificateDer::from(fs::read(&ca)?);
+        let pair = KeyPair::from_pem(&fs::read_to_string(&key)?)?;
+        return Ok(Issuer::from_ca_cert_der(&der, pair)?);
+    }
+    let keypair = KeyPair::generate()?;
+    let params = ca_params(scope);
     let cert = params.self_signed(&keypair)?;
     write(&key, keypair.serialize_pem().as_bytes())?;
     if let Err(e) = write(&ca, cert.der()) {
         let _ = fs::remove_file(key);
         return Err(e);
     }
-    Ok((cert, keypair))
+    Ok(Issuer::new(params, keypair))
 }
-fn leaf(
-    ca: &Certificate,
-    ca_key: &KeyPair,
-    hostnames: Vec<String>,
-) -> Result<(Certificate, KeyPair)> {
+fn leaf(issuer: &Issuer<'_, KeyPair>, hostnames: Vec<String>) -> Result<(Certificate, KeyPair)> {
     let key = KeyPair::generate()?;
     let mut params = CertificateParams::new(hostnames.clone())?;
     params.distinguished_name = DistinguishedName::new();
@@ -126,7 +142,7 @@ fn leaf(
     ];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     params.use_authority_key_identifier_extension = true;
-    Ok((params.signed_by(&key, ca, ca_key)?, key))
+    Ok((params.signed_by(&key, issuer)?, key))
 }
 
 // Settings can show the fingerprint and offer trust before the first rule is created.
@@ -151,17 +167,15 @@ pub fn server(dir: &Path, r: &Route, scope: &str) -> Result<Arc<rustls::ServerCo
         "域名 {} 不属于证书范围 {scope}",
         r.domain
     );
-    let (ca, pair) = authority(dir, scope)?;
-    let (cert, key) = leaf(&ca, &pair, vec![r.domain.clone()])?;
-    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![cert.der().clone()],
-        PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
-    )?;
+    let issuer = authority(dir, scope)?;
+    let (cert, key) = leaf(&issuer, vec![r.domain.clone()])?;
+    let mut config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
@@ -177,13 +191,13 @@ pub fn trusted(dir: &Path, scope: &str) -> bool {
     // similarly named root exists in the user's keychain.
     fn check(dir: &Path, scope: &str) -> Result<bool> {
         use std::{io::Write, process::Command};
-        let (ca, pair) = authority(dir, scope)?;
+        let issuer = authority(dir, scope)?;
         let name = match scope {
             "localhost" => "localdev-check.localhost",
             "local" => "localdev-check.local",
             _ => scope,
         };
-        let (cert, _) = leaf(&ca, &pair, vec![name.into()])?;
+        let (cert, _) = leaf(&issuer, vec![name.into()])?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(cert.der())?;
         let result = Command::new("/usr/bin/security")
@@ -294,11 +308,7 @@ mod tests {
         assert_ne!(original, parent);
         assert_eq!(scopes(dir).count(), 3);
         for scope in ["localhost", "local", "dev.example.com"] {
-            let params = ca_params(&ca_path(dir, scope)).unwrap();
-            assert_eq!(
-                params.name_constraints.unwrap().permitted_subtrees,
-                [GeneralSubtree::DnsName(scope.into())]
-            );
+            assert_eq!(permitted_dns(&ca_path(dir, scope)).unwrap(), [scope]);
         }
     }
 
@@ -307,15 +317,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let path = ca_path(dir, "localhost");
-        let (root, key) = authority(dir, "localhost").unwrap();
-        let mut params = root.params().clone();
+        let issuer = authority(dir, "localhost").unwrap();
+        let mut params = ca_params("localhost");
         params
             .name_constraints
             .as_mut()
             .unwrap()
             .permitted_subtrees
             .push(GeneralSubtree::DnsName("test".into()));
-        let old = params.self_signed(&key).unwrap();
+        let old = params.self_signed(issuer.key()).unwrap();
         fs::write(&path, old.der()).unwrap();
         let original = fingerprint(dir, "localhost").unwrap();
         let original_key = fs::read(path.with_extension("key")).unwrap();
