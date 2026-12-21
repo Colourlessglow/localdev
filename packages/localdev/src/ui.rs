@@ -549,6 +549,53 @@ fn content(u: Ui) -> View {
         }))
 }
 
+#[cfg(target_os = "macos")]
+fn application_menu(settings: impl Fn() + 'static) -> Vec<desktop::MenuItem> {
+    use desktop::MenuItem as Item;
+    use nsh_core::desktop::MenuRole as Role;
+    // nsh-core 0.9.0 synthesizes omitted Edit/Window menus with `shortcut: None`, and
+    // nsh-platform-macos only binds key equivalents from `action.shortcut`. Declaring
+    // these roles explicitly populates their macOS shortcuts (⌘V, ⌘C, ⌘X, ⌘A, ⌘Z, ⌘W…).
+    vec![
+        Item::submenu(
+            "Localdev",
+            [
+                Item::role(Role::About),
+                Item::separator(),
+                Item::new("设置…").shortcut("mod+,").on_select(settings),
+                Item::separator(),
+                Item::role(Role::Hide),
+                Item::role(Role::HideOthers),
+                Item::role(Role::ShowAll),
+                Item::separator(),
+                Item::role(Role::Quit),
+            ],
+        ),
+        Item::submenu(
+            "",
+            [
+                Item::role(Role::Undo),
+                Item::role(Role::Redo),
+                Item::separator(),
+                Item::role(Role::Cut),
+                Item::role(Role::Copy),
+                Item::role(Role::Paste),
+                Item::role(Role::SelectAll),
+            ],
+        ),
+        Item::submenu(
+            "",
+            [
+                Item::role(Role::Minimize),
+                Item::role(Role::Zoom),
+                Item::role(Role::ToggleFullScreen),
+                Item::separator(),
+                Item::role(Role::Close),
+            ],
+        ),
+    ]
+}
+
 #[component]
 pub fn App() -> impl IntoElement {
     let Some(dir) = data_dir().map(|root| root.join("proxy")) else {
@@ -575,24 +622,7 @@ pub fn App() -> impl IntoElement {
         }
     };
     #[cfg(target_os = "macos")]
-    {
-        use desktop::MenuItem as Item;
-        use nsh_core::desktop::MenuRole as Role;
-        desktop::set_application_menu(vec![Item::submenu(
-            "Localdev",
-            [
-                Item::role(Role::About),
-                Item::separator(),
-                Item::new("设置…").shortcut("mod+,").on_select(settings),
-                Item::separator(),
-                Item::role(Role::Hide),
-                Item::role(Role::HideOthers),
-                Item::role(Role::ShowAll),
-                Item::separator(),
-                Item::role(Role::Quit),
-            ],
-        )]);
-    }
+    desktop::set_application_menu(application_menu(settings));
     #[cfg(target_os = "macos")]
     desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
     desktop::set_tray(
@@ -718,6 +748,84 @@ mod tests {
         assert_eq!(u.matches.get(), vec![0, 1]);
         assert_eq!(u.port.get(), "9000");
         assert!(u.editor_visible() && u.can_save());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_application_menu_binds_standard_edit_and_window_shortcuts() {
+        use nsh_core::{
+            ApproxTextEngine, Command, Core, MountItem, ROOT_ID,
+            desktop::{DesktopCommand, MenuItem, MenuRole, menu_bar},
+            element::{Environment, Root},
+            platform::Os,
+        };
+
+        #[component]
+        fn MenuHost() -> impl IntoElement {
+            desktop::set_application_menu(application_menu(|| {}));
+            view()
+        }
+
+        let mut core = Core::new(ApproxTextEngine, size(px(320.), px(240.)));
+        core.set_environment(Environment {
+            os: Os::MacOs,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<MenuHost>());
+        let batch = core.commit().unwrap();
+        let items = batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::Command {
+                    id: ROOT_ID,
+                    command: Command::Desktop(command),
+                } => match command.as_ref() {
+                    DesktopCommand::SetMenu(Some(items)) => Some(items.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("application menu command");
+        let bar = menu_bar(&items, true);
+        let mut shortcuts = std::collections::HashMap::new();
+        fn collect(
+            items: &[MenuItem],
+            out: &mut std::collections::HashMap<MenuRole, Option<nsh_core::desktop::Shortcut>>,
+        ) {
+            for item in items {
+                match item {
+                    MenuItem::Action(action) => {
+                        if let Some(role) = action.role {
+                            out.insert(role, action.shortcut);
+                        }
+                    }
+                    MenuItem::Submenu { items, .. } => collect(items, out),
+                    MenuItem::Separator => {}
+                }
+            }
+        }
+        collect(&bar, &mut shortcuts);
+        for role in [
+            MenuRole::Undo,
+            MenuRole::Redo,
+            MenuRole::Cut,
+            MenuRole::Copy,
+            MenuRole::Paste,
+            MenuRole::SelectAll,
+            MenuRole::Minimize,
+            MenuRole::ToggleFullScreen,
+            MenuRole::Close,
+            MenuRole::Hide,
+            MenuRole::HideOthers,
+            MenuRole::Quit,
+        ] {
+            assert_eq!(
+                shortcuts.get(&role),
+                Some(&role.shortcut(true)),
+                "missing macOS shortcut for {role:?}"
+            );
+        }
     }
 
     #[test]
