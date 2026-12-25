@@ -1,3 +1,4 @@
 /target/
+/docs/
 *.log
 .DS_Store
