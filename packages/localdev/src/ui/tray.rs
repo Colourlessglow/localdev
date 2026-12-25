@@ -268,6 +268,7 @@ fn popover_header(u: Ui) -> View {
         )
 }
 
+#[optimize(size)]
 fn popover_banner(
     u: Ui,
     pop: PopoverState,
@@ -507,6 +508,7 @@ fn site_row(
     }
 }
 
+#[optimize(size)]
 fn popover_list(u: Ui, pop: PopoverState, open_main: Rc<dyn Fn()>) -> impl IntoElement {
     let snap = u.state.get();
     let query = pop.query.get();
@@ -643,6 +645,7 @@ fn popover_footer(
         )
 }
 
+#[optimize(size)]
 fn popover_content(
     u: Ui,
     pop: PopoverState,

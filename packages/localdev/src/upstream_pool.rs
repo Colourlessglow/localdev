@@ -5,7 +5,7 @@
 //! Bounded per-backend admission and reusable HTTP/1 upstream connections.
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
-use hyper::client::conn::http1::SendRequest;
+use hyper::{HeaderMap, client::conn::http1::SendRequest, header::CONTENT_TYPE};
 use hyper_util::rt::TokioIo;
 use std::{
     io::ErrorKind,
@@ -23,6 +23,22 @@ pub const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const UPSTREAM_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const REQUEST_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 pub const UPSTREAM_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+// The upstream lease and HTTP/2 flow-control timeout must agree on long-lived streams.
+pub fn is_streaming_response(headers: &HeaderMap) -> bool {
+    let Some(value) = headers.get(CONTENT_TYPE) else {
+        return false;
+    };
+    let bytes = value.as_bytes();
+    let (media_type, params) = bytes.split_once(|&b| b == b';').unwrap_or((bytes, &[]));
+    let media_type = media_type.trim_ascii();
+    // Keep the normal timeouts for opaque header values, including non-ASCII parameters.
+    params.is_ascii()
+        && (media_type.eq_ignore_ascii_case(b"text/event-stream")
+            || media_type.eq_ignore_ascii_case(b"application/x-ndjson")
+            || media_type.eq_ignore_ascii_case(b"application/stream+json")
+            || media_type.eq_ignore_ascii_case(b"multipart/x-mixed-replace"))
+}
 
 // A socket error alone cannot tell whether macOS denied local network access.
 // The OS uses the route, so a private address range alone is not a reliable test.
@@ -131,5 +147,28 @@ impl UpstreamPool {
             },
             false,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::header::HeaderValue;
+
+    #[test]
+    fn only_exact_streaming_media_types_bypass_idle_timeouts() {
+        let mut headers = HeaderMap::new();
+        assert!(!is_streaming_response(&headers));
+        for (value, expected) in [
+            (&b"\tText/EVENT-Stream ; charset=utf-8; x=1"[..], true),
+            (b"application/stream+json", true),
+            (b"application/json; type=text/event-stream", false),
+            (b"text/event-stream-extra", false),
+            (b"text/event-stream; x=\xff", false),
+            (b"", false),
+        ] {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_bytes(value).unwrap());
+            assert_eq!(is_streaming_response(&headers), expected, "{value:?}");
+        }
     }
 }

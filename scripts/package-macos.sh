@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-release}
 case "$mode" in
     release|dmg) profile=release; cargo build --locked --release ;;
-    debug) profile=debug; cargo build --locked ;;
+    debug) profile=debug; cargo build --locked --profile debug ;;
     *) echo 'Usage: scripts/package-macos.sh [release|debug|dmg]' >&2; exit 2 ;;
 esac
 work=$(mktemp -d "target/$profile/.localdev-package.XXXXXXXX")
@@ -80,8 +80,10 @@ if [ "$mode" = dmg ]; then
     mkdir "$work/stage"
     ditto "$app" "$work/stage/Localdev.app"
     ln -s /Applications "$work/stage/Applications"
-    hdiutil create -quiet -volname Localdev -format UDZO -fs HFS+ \
-        -srcfolder "$work/stage" "$work/Localdev.dmg"
+    # Converting a populated volume produces a smaller image than compressing during creation.
+    hdiutil create -quiet -volname Localdev -format UDRW -fs HFS+ \
+        -srcfolder "$work/stage" "$work/volume.dmg"
+    hdiutil convert -quiet -format ULFO -o "$work/Localdev.dmg" "$work/volume.dmg"
     hdiutil verify -quiet "$work/Localdev.dmg"
     mv -f "$work/Localdev.dmg" "$output"
     echo "$output"

@@ -230,7 +230,7 @@ impl Ui {
                 .unwrap_or_else(|| "127.0.0.1".into()),
         );
         self.port
-            .set(r.as_ref().map(|r| r.port.to_string()).unwrap_or_default());
+            .set(r.as_ref().map_or_default(|r| r.port.to_string()));
         self.enabled.set(r.is_none_or(|r| r.enabled));
     }
     fn select(self, index: Option<usize>) {
@@ -414,10 +414,9 @@ impl Ui {
         let mut cfg = self.state.get().cfg;
         let i = self.index.get().unwrap_or(cfg.routes.len());
         let next = if remove {
-            if i >= cfg.routes.len() {
+            if cfg.routes.try_remove(i).is_none() {
                 return;
             }
-            cfg.routes.remove(i);
             cfg.routes.len().checked_sub(1).map(|n| n.min(i))
         } else {
             let r = match self.route() {
@@ -711,6 +710,7 @@ mod tests {
         assert!(u.can_cancel());
         assert!(!u.can_save());
         assert!(u.query.get().is_empty());
+        assert!(u.port.get().is_empty());
         u.name.update(|n| n.edit("new"));
         assert!(!u.can_save());
         u.port.set("4400".into());
@@ -718,8 +718,20 @@ mod tests {
         u.revert();
         assert_eq!(u.index.get(), Some(1));
         assert_eq!(u.domain(), "second.localhost");
+        assert_eq!(u.port.get(), "3100");
         assert_eq!(u.query.get(), "second");
         assert!(!u.dirty());
+    }
+
+    #[test]
+    fn deleting_a_stale_selection_does_not_submit_a_save() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let u = two_routes();
+        u.state.update(|s| s.cfg.routes.truncate(1));
+        u.save(true);
+        assert!(!u.busy.get());
+        assert_eq!(u.state.get().cfg.routes[0].domain, "first.localhost");
     }
 
     #[test]

@@ -58,7 +58,8 @@ pub fn authority(domain: &str, port: u16) -> String {
     if port == 443 {
         domain.to_owned()
     } else {
-        format!("{domain}:{port}")
+        let mut buf = std::fmt::NumBuffer::new();
+        [domain, ":", port.format_into(&mut buf)].concat()
     }
 }
 
@@ -86,8 +87,7 @@ pub(crate) fn under(domain: &str, parent: &str) -> bool {
 }
 
 fn suffix_name(input: &str) -> String {
-    let name = input.trim();
-    name.strip_prefix('.').unwrap_or(name).to_ascii_lowercase()
+    input.trim().trim_prefix('.').to_ascii_lowercase()
 }
 
 impl Settings {
@@ -107,7 +107,7 @@ impl Settings {
             .filter(|s| under(domain, s) && (domain != *s || !matches!(*s, "localhost" | "local")))
             .max_by_key(|s| s.len())?;
         let (left, right) = domain.split_at(domain.len() - suffix.len());
-        Some((left.strip_suffix('.').unwrap_or(left), right))
+        Some((left.trim_suffix('.'), right))
     }
 
     pub fn expand(&self, name: &str) -> String {
@@ -295,14 +295,20 @@ mod tests {
             cfg.settings.expand("api.dev.example.com"),
             "api.dev.example.com"
         );
+    }
+
+    #[test]
+    fn authority_omits_only_the_default_https_port() {
         assert_eq!(authority("web.test", 443), "web.test");
-        assert_eq!(authority("web.test", 8443), "web.test:8443");
+        for port in [1, 80, 444, 8443, u16::MAX] {
+            assert_eq!(authority("web.test", port), format!("web.test:{port}"));
+        }
     }
 
     #[test]
     fn only_explicit_parents_group_hosts_on_label_boundaries() {
         let mut s = Settings {
-            default_suffix: ".DEV.example.com".into(),
+            default_suffix: " .DEV.example.com ".into(),
             custom_domains: true,
             parent_domains: vec![
                 ".dev.Example.com".into(),
@@ -313,6 +319,14 @@ mod tests {
         };
         s.normalize().unwrap();
         assert_eq!(s.expand("api"), "api.dev.example.com");
+        assert_eq!(
+            s.split_domain("dev.example.com"),
+            Some(("", "dev.example.com"))
+        );
+        assert_eq!(
+            s.split_domain("api..localhost"),
+            Some(("api.", "localhost"))
+        );
         for name in [
             "dev.example.com",
             "x.dev.example.com",
@@ -331,6 +345,7 @@ mod tests {
             "co.uk",
             "github.io",
             "*.example.org",
+            "..example.org",
             "dev.example.com",
             "127.0.0.1",
             "foo/bar",

@@ -391,10 +391,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let elapsed = message
-            .strip_prefix("TCP 连接成功 · ")
-            .and_then(|s| s.strip_suffix(" ms"))
-            .unwrap();
+        let elapsed = message.strip_circumfix("TCP 连接成功 · ", " ms").unwrap();
         assert!(elapsed.parse::<f64>().unwrap() >= 0.0);
         assert_eq!(elapsed.split_once('.').unwrap().1.len(), 1);
     }
@@ -531,6 +528,8 @@ mod tests {
 
     #[tokio::test]
     async fn stopped_save_defers_conflict_until_start_and_can_restart() {
+        #[cfg(target_os = "macos")]
+        let _guard = crate::tests::PORT_REBIND.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let mut controller = Controller::new(tmp.path().into());
         let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -553,6 +552,8 @@ mod tests {
 
     #[tokio::test]
     async fn live_ports_switch_without_rebinding_unchanged_listeners() {
+        #[cfg(target_os = "macos")]
+        let _guard = crate::tests::PORT_REBIND.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let mut controller = Controller::new(tmp.path().into());
         let old_https = unused_port().await;
@@ -595,6 +596,8 @@ mod tests {
 
     #[tokio::test]
     async fn failed_switch_preserves_both_listeners_and_saved_config() {
+        #[cfg(target_os = "macos")]
+        let _guard = crate::tests::PORT_REBIND.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let mut controller = Controller::new(tmp.path().into());
         let mut current = config_at(unused_port().await);

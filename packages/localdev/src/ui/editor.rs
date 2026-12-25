@@ -449,6 +449,7 @@ pub(super) fn feedback(u: Ui) -> Option<View> {
     )
 }
 
+#[optimize(size)]
 fn detail(u: Ui) -> View {
     view()
         .flex_1()

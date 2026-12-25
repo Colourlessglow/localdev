@@ -68,6 +68,7 @@ fn search(u: Ui) -> View {
         }))
 }
 
+#[optimize(size)]
 fn rules(u: Ui) -> View {
     let snap = u.state.get();
     let selected = u.index.get();
@@ -210,6 +211,7 @@ fn power(u: Ui) -> View {
         )
 }
 
+#[optimize(size)]
 pub(super) fn sidebar(u: Ui) -> View {
     let pane = view()
         .w(px(245.))

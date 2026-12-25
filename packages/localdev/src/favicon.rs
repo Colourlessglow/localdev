@@ -8,12 +8,8 @@ use hyper::{Request, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
-use std::{io::Cursor, time::Duration};
-use tokio::{
-    net::TcpStream,
-    task::{JoinSet, spawn_blocking},
-    time::timeout,
-};
+use std::{io::Cursor, mem::DropGuard, time::Duration};
+use tokio::{net::TcpStream, task::spawn_blocking, time::timeout};
 use url::{Position, Url};
 
 const HEAD_BYTES: usize = 96 * 1024;
@@ -93,9 +89,8 @@ async fn fetch(route: &Route, mut url: Url, limit: usize) -> Option<(Url, Vec<u8
             .ok()?;
         let tcp = TcpStream::connect(route.target()).await.ok()?;
         let (mut sender, connection) = http1::handshake(TokioIo::new(tcp)).await.ok()?;
-        // Drop the driver on timeout, redirect or a body reaching its size limit.
-        let mut driver = JoinSet::new();
-        driver.spawn(connection);
+        // Abort the connection task on timeout, redirect or a body reaching its size limit.
+        let _driver = DropGuard::new(tokio::spawn(connection), |task| task.abort());
         let response = sender.send_request(request).await.ok()?;
         if response.status().is_redirection() {
             let location = response.headers().get(header::LOCATION)?.to_str().ok()?;
@@ -129,7 +124,7 @@ async fn fetch(route: &Route, mut url: Url, limit: usize) -> Option<(Url, Vec<u8
 }
 
 fn is_tag(node: &Handle, tag: &str) -> bool {
-    matches!(&node.data, NodeData::Element { name, .. } if name.local.as_ref() == tag)
+    matches!(&node.data, NodeData::Element { name, .. } if name.local == *tag)
 }
 
 fn element(parent: &Handle, tag: &str) -> Option<Handle> {
@@ -148,7 +143,7 @@ fn attr(node: &Handle, key: &str) -> Option<String> {
     attrs
         .borrow()
         .iter()
-        .find(|a| a.name.local.as_ref() == key)
+        .find(|a| a.name.local == *key)
         .map(|a| a.value.to_string())
 }
 
@@ -182,9 +177,21 @@ fn icon_link(node: &Handle, page: &Url, base: &Url) -> Option<Icon> {
 }
 
 fn head(page: &Url, bytes: &[u8]) -> (Option<String>, Vec<Icon>) {
-    let dom = parse_document(RcDom::default(), Default::default())
-        .from_utf8()
-        .one(bytes);
+    // Wait for a real body node. Script text can contain fake tags, and
+    // metadata after </head> can still be attached to the head before <body>.
+    let dom = RcDom::default();
+    let document = dom.document.clone();
+    let mut parser = parse_document(dom, Default::default()).from_utf8();
+    for chunk in bytes.chunks(1024) {
+        parser.process(chunk.into());
+        if element(&document, "html")
+            .and_then(|html| element(&html, "body"))
+            .is_some()
+        {
+            break;
+        }
+    }
+    let dom = parser.finish();
     let Some(head) = element(&dom.document, "html").and_then(|html| element(&html, "head")) else {
         return Default::default();
     };
@@ -314,17 +321,38 @@ fn png(bytes: &[u8]) -> Option<String> {
     if !pixels.pixels().any(|p| p[3] != 0) {
         return None;
     }
-    let mut out = Cursor::new(Vec::new());
-    pixels.write_to(&mut out, ImageFormat::Png).ok()?;
-    Some(format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(out.into_inner())
-    ))
+    let mut out = Vec::new();
+    pixels
+        .write_with_encoder(image::codecs::png::PngEncoder::new(&mut out))
+        .ok()?;
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(out)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpListener;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn svg_favicons_can_render_text_with_a_system_font() {
+        // A text-only icon becomes fully transparent without SVG text shaping.
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+          <text x="4" y="52" font-family="Helvetica" font-size="52">A</text>
+        </svg>"#;
+        assert!(png(svg).is_some());
+    }
+
+    #[test]
+    fn svg_favicons_can_embed_a_png() {
+        let data = STANDARD.encode(include_bytes!("../assets/Localdev-128.png"));
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+              <image width="64" height="64" href="data:image/png;base64,{data}"/>
+            </svg>"#
+        );
+        assert!(png(svg.as_bytes()).is_some());
+    }
 
     #[test]
     fn svg_icons_keep_the_srgb_fallback_and_mask_with_wide_gamut_styles() {
@@ -374,6 +402,21 @@ mod tests {
     }
 
     #[test]
+    fn chunked_head_keeps_split_utf8_and_metadata_before_the_real_body() {
+        let page = Url::parse("https://app.localhost/").unwrap();
+        let script = "<script>const text = '<body>';</script>";
+        // The first byte of the title falls at the end of the second chunk.
+        let padding = " ".repeat(2047 - script.len() - "<title>".len());
+        let html = format!(
+            "{script}{padding}<title>主页</title></head>\
+             <link rel=icon href='/ok.png'><body><link rel=icon href='/late.png'>"
+        );
+        let (title, icons) = head(&page, html.as_bytes());
+        assert_eq!(title.as_deref(), Some("主页"));
+        assert_eq!(icons, [Icon::Remote(page.join("/ok.png").unwrap())]);
+    }
+
+    #[test]
     fn inline_icons_require_matching_image_types_and_share_the_png_decoder() {
         let page = Url::parse("https://app.localhost/").unwrap();
         let svg = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%230087ff' d='M0 0H8V8H0Z'/%3E%3C/svg%3E";
@@ -401,11 +444,13 @@ mod tests {
 
     #[test]
     fn icons_are_normalized_and_invalid_images_rejected() {
-        for format in [ImageFormat::Png, ImageFormat::Ico] {
-            let pixels = RgbaImage::from_pixel(128, 128, image::Rgba([0, 128, 255, 255]));
+        let pixels = RgbaImage::from_pixel(128, 128, image::Rgba([0, 128, 255, 255]));
+        let image = image::DynamicImage::from(pixels);
+        for format in [ImageFormat::Png, ImageFormat::Ico, ImageFormat::Jpeg] {
             let mut buf = Cursor::new(Vec::new());
-            pixels.write_to(&mut buf, format).unwrap();
-            let url = png(buf.get_ref()).unwrap();
+            image.write_to(&mut buf, format).unwrap();
+            let url =
+                png(buf.get_ref()).unwrap_or_else(|| panic!("failed to normalize {format:?}"));
             let bytes = STANDARD
                 .decode(url.strip_prefix("data:image/png;base64,").unwrap())
                 .unwrap();
@@ -421,11 +466,8 @@ mod tests {
         assert!(png(br#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><image href="https://elsewhere.invalid/test" width="32" height="32"/></svg>"#).is_none());
     }
 
-    #[tokio::test]
-    async fn follows_local_paths_and_falls_back_after_external_redirect() {
-        use http_body_util::Full;
-        use hyper::{Response, server::conn::http1::Builder, service::service_fn};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    async fn backend() -> (TcpListener, Route) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let target = listener.local_addr().unwrap();
         let route = Route {
             domain: "app.localhost".into(),
@@ -433,6 +475,47 @@ mod tests {
             port: target.port(),
             enabled: true,
         };
+        (listener, route)
+    }
+
+    #[tokio::test]
+    async fn fetch_closes_the_connection_on_cancellation_or_truncation() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        timeout(Duration::from_secs(3), async {
+            for cancel in [true, false] {
+                let (listener, route) = backend().await;
+                let url = Url::parse("https://app.localhost/").unwrap();
+                let client = tokio::spawn(async move { fetch(&route, url, 4).await });
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(socket.read_u8().await.unwrap());
+                }
+                if cancel {
+                    client.abort();
+                    assert!(client.await.unwrap_err().is_cancelled());
+                } else {
+                    // Keep the response incomplete so only the client can close the connection.
+                    socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcde")
+                        .await
+                        .unwrap();
+                    let (_, body) = client.await.unwrap().unwrap();
+                    assert_eq!(body, b"abcd");
+                }
+                assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+            }
+        })
+        .await
+        .expect("fetch left a connection open");
+    }
+
+    #[tokio::test]
+    async fn follows_local_paths_and_falls_back_after_external_redirect() {
+        use http_body_util::Full;
+        use hyper::{Response, server::conn::http1::Builder, service::service_fn};
+        let (listener, route) = backend().await;
         let server = tokio::spawn(async move {
             for (port, path, redirect, body) in [
                 (443, "/", Some("/app/"), ""),

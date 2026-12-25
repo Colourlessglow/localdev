@@ -243,6 +243,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_script_writes_rolls_back_and_rejects_stale_original() {
+        let _guard = crate::tests::PORT_REBIND.blocking_lock();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("hosts");
         let run = |previous, next| {

@@ -9,7 +9,7 @@
 
 ## 运行
 
-首版在 Apple Silicon Mac 上验证。需要 macOS 14 或更新版本。源码构建使用 stable Rust 1.97+ 和 Xcode Command Line Tools。NSH 依赖由 Cargo 解析。
+首版在 Apple Silicon Mac 上验证，需要 macOS 14 或更新版本。从源码构建需要 Rust 1.101+ 和 Xcode Command Line Tools。项目的 [mise 配置](mise.toml) 跟随 Rust `stable` 通道，NSH 依赖由 Cargo 解析。
 
 ```sh
 cargo run --locked
@@ -21,7 +21,7 @@ cargo run --locked
 ./scripts/package-macos.sh
 ```
 
-要制作本机架构的 DMG，运行以下命令。脚本使用 macOS 自带的 `hdiutil`，生成并校验 `target/release/Localdev-<版本>-<架构>.dmg`。
+要制作本机架构的 DMG，运行以下命令。脚本使用 macOS 自带的 `hdiutil` 将临时卷转换成 LZFSE 压缩的只读镜像，并校验 `target/release/Localdev-<版本>-<架构>.dmg`。
 
 ```sh
 ./scripts/package-macos.sh dmg
@@ -62,13 +62,23 @@ Windows 和 Linux 的 NSH 入口尚未在真实桌面验收。Linux 构建需要
 
 ## 开发和测试
 
-```sh
-cargo test --workspace --locked
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-```
+日常开发和测试默认使用 `line-tables-only`，保留回溯中的文件名和行号，减少构建目录占用。需要在调试器中查看局部变量和参数时，使用完整的 `debug` 配置。
 
-自动测试用临时目录、独立证书和临时回环端口，不安装 CA 或写系统 hosts。应用源码在 [packages/localdev](packages/localdev)，HTTPS 和 WebSocket 端到端测试在 [tests.rs](packages/localdev/src/tests.rs)。
+| 用途 | 日常开发 | 完整调试 |
+| --- | --- | --- |
+| 只编译 | `mise run build` | `mise exec -- cargo build --locked --profile debug` |
+| 编译并运行 | `mise run dev` | `mise exec -- cargo run --locked --profile debug` |
+| 运行测试 | `mise run test` | `mise exec -- cargo test --workspace --locked --profile debug` |
+
+`dev` 和 `debug` 都将可执行文件写到 `target/debug/localdev`。切换配置时，Cargo 可能保留两套中间产物。在 macOS 上运行 `mise run package debug` 可生成带完整调试信息的 `target/debug/Localdev.app`。
+
+`mise run check` 检查格式、Clippy 和打包脚本语法。自动测试用临时目录、独立证书和临时回环端口，不安装 CA 或写系统 hosts。应用源码在 [packages/localdev](packages/localdev)，HTTPS 和 WebSocket 端到端测试在 [tests.rs](packages/localdev/src/tests.rs)。
+
+Release 构建启用完整链接时优化（`lto = "fat"`），用更长的链接时间换取更小的可执行文件。日常开发和默认测试不受影响。需要快速试编 Release 时，可临时运行 `CARGO_PROFILE_RELEASE_LTO=thin mise exec -- cargo build --release --locked`。
+
+界面和 SVG 文字使用系统字体。Localdev 保留了 NSH 的 SVG 支持，通过 `woff-gate` 省去未使用的 WOFF 和 WOFF2 字体解码器。如果将来要注册这两种格式的自带字体，先移除该开关。
+
+Release 通过 `trim-paths = "object"` 重映射编译器写入可执行文件的本机源码路径。部分较大的界面构建函数使用 `#[optimize(size)]` 控制体积，代理转发仍使用默认的 Release 优化级别。域名处理和图标抓取使用新版标准库 API，非默认 HTTPS 端口用 `NumBuffer` 在栈上格式化。
 
 ## 许可与来源
 

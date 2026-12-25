@@ -10,6 +10,11 @@ use tokio::{
 };
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
+// On macOS a concurrent child process launch can briefly keep a closed
+// socket bound. Isolate tests that rebind ports or spawn lsof or a shell.
+#[cfg(target_os = "macos")]
+pub(super) static PORT_REBIND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn rule(domain: &str, addr: SocketAddr) -> Route {
     Route {
         domain: domain.into(),

@@ -102,8 +102,8 @@ fn https_location(route: &Route, https_port: u16, location: &str) -> Option<Head
     let matches = if host.eq_ignore_ascii_case(&route.domain) {
         port == 80 || port == route.port || port == https_port
     } else {
-        let ip = match host.strip_prefix('[') {
-            Some(v6) => std::net::IpAddr::V6(v6.strip_suffix(']')?.parse().ok()?),
+        let ip = match host.strip_circumfix('[', ']') {
+            Some(v6) => std::net::IpAddr::V6(v6.parse().ok()?),
             None => std::net::IpAddr::V4(host.parse().ok()?),
         };
         ip == route.ip && port == route.port
@@ -560,19 +560,7 @@ impl Site {
                     .headers_mut()
                     .insert("connection", HeaderValue::from_static("close"));
             }
-            let content_type = header(response.headers(), "content-type")
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
-            let streaming = matches!(
-                content_type.as_str(),
-                "text/event-stream"
-                    | "application/x-ndjson"
-                    | "application/stream+json"
-                    | "multipart/x-mixed-replace"
-            );
+            let streaming = is_streaming_response(response.headers());
             let (parts, body) = response.into_parts();
             let response_progress = ResponseProgress::new(
                 if streaming {
@@ -957,6 +945,7 @@ mod tests {
             "http://web.localhost@other.example/",
             "http://127.0.0.1/",
             "http://127.0.0.1:8081/",
+            "http://[127.0.0.1]:8080/",
             "http://127.0.0.2:8080/",
             "http://web.localhost:8081/",
             "http://web.localhost:invalid/",

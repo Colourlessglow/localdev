@@ -2,6 +2,13 @@
 members = ["packages/localdev"]
 resolver = "2"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.debug]
+debug = "full"
+
 [profile.release]
-lto = "thin"
+lto = "fat"
 strip = true
+trim-paths = "object"

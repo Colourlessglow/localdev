@@ -879,6 +879,7 @@ fn column() -> View {
         .px(px(GUTTER))
 }
 
+#[optimize(size)]
 pub(super) fn screen(u: Ui, page: Page) -> View {
     let body = match page {
         Page::Domains => domains(u),

@@ -7,7 +7,7 @@
 //! Owning `SendStream` lets a stalled stream send RST_STREAM even while its
 //! peer advertises a zero receive window. DATA frames remain flow controlled;
 //! resetting one stream never shuts down the connection or its other streams.
-use crate::upstream_pool::{BoxError, ProxyBody};
+use crate::upstream_pool::{BoxError, ProxyBody, is_streaming_response};
 use bytes::{Buf, Bytes};
 use h2::{Reason, RecvStream, SendStream, server::SendResponse};
 use http_body_util::{BodyExt, Empty};
@@ -281,24 +281,7 @@ async fn respond<F, Fut>(
         && result.status() == StatusCode::OK
         && upgrade_sender.as_ref().is_some_and(|s| !s.is_closed());
     let (mut parts, body) = result.into_parts();
-    let streaming = parts
-        .headers
-        .get(hyper::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            matches!(
-                v.split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "text/event-stream"
-                    | "application/x-ndjson"
-                    | "application/stream+json"
-                    | "multipart/x-mixed-replace"
-            )
-        });
+    let streaming = is_streaming_response(&parts.headers);
     for header in [
         "connection",
         "keep-alive",
