@@ -80,10 +80,11 @@ if [ "$mode" = dmg ]; then
     mkdir "$work/stage"
     ditto "$app" "$work/stage/Localdev.app"
     ln -s /Applications "$work/stage/Applications"
-    # Converting a populated volume produces a smaller image than compressing during creation.
-    hdiutil create -quiet -volname Localdev -format UDRW -fs HFS+ \
-        -srcfolder "$work/stage" "$work/volume.dmg"
-    hdiutil convert -quiet -format ULFO -o "$work/Localdev.dmg" "$work/volume.dmg"
+    # Finder resolves the prebuilt layout against the Localdev volume name.
+    cp packaging/macos/dmg/background.tiff "$work/stage/.background.tiff"
+    cp packaging/macos/dmg/DS_Store "$work/stage/.DS_Store"
+    hdiutil create -quiet -volname Localdev -format ULFO -fs APFS \
+        -srcfolder "$work/stage" "$work/Localdev.dmg"
     hdiutil verify -quiet "$work/Localdev.dmg"
     mv -f "$work/Localdev.dmg" "$output"
     echo "$output"

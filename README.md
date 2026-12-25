@@ -21,7 +21,7 @@ cargo run --locked
 ./scripts/package-macos.sh
 ```
 
-要制作本机架构的 DMG，运行以下命令。脚本使用 macOS 自带的 `hdiutil` 将临时卷转换成 LZFSE 压缩的只读镜像，并校验 `target/release/Localdev-<版本>-<架构>.dmg`。
+运行 `mise run package:dmg` 或以下命令即可制作本机架构的 DMG。脚本直接复用 [预生成的背景和访达布局](packaging/macos/dmg)，使用 macOS 自带的 `hdiutil` 生成 LZFSE 压缩的只读 APFS 镜像，并校验 `target/release/Localdev-<版本>-<架构>.dmg`。
 
 ```sh
 ./scripts/package-macos.sh dmg
